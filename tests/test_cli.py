@@ -42,6 +42,7 @@ from logstory.logstory import (
     get_auto_get_default,
     get_credentials_default,
     get_customer_id_default,
+    get_ingestion_labels_default,
     get_project_id_default,
     get_region_default,
     get_timestamp_delta_default,
@@ -154,6 +155,30 @@ class TestCliDefaultsAndEnv:
       assert get_auto_get_default() is True
     with patch.dict(os.environ, {"LOGSTORY_AUTO_GET": "0"}):
       assert get_auto_get_default() is False
+
+  def test_get_ingestion_labels_default(self):
+    """Test ingestion labels default getter across unset, valid, and invalid values."""
+    with patch.dict(os.environ, {}, clear=True):
+      assert get_ingestion_labels_default() is True
+
+    for empty_val in ("", "   "):
+      with patch.dict(os.environ, {"LOGSTORY_INGESTION_LABELS": empty_val}, clear=True):
+        assert get_ingestion_labels_default() is True
+
+    for falsy_val in ("false", "0", "no", "off", " FALSE ", " Off ", "No"):
+      with patch.dict(os.environ, {"LOGSTORY_INGESTION_LABELS": falsy_val}, clear=True):
+        assert get_ingestion_labels_default() is False
+
+    for truthy_val in ("true", "1", "yes", "on", " TRUE ", " On ", "Yes"):
+      with patch.dict(
+          os.environ, {"LOGSTORY_INGESTION_LABELS": truthy_val}, clear=True
+      ):
+        assert get_ingestion_labels_default() is True
+
+    with patch.dict(os.environ, {"LOGSTORY_INGESTION_LABELS": "maybe"}, clear=True):
+      with patch("logstory.main.LOGGER.warning") as mock_warning:
+        assert get_ingestion_labels_default() is True
+        mock_warning.assert_called_once()
 
   def test_load_env_file(self):
     """Test load_env_file behavior."""
@@ -622,6 +647,240 @@ class TestCliAdvancedBranches:
         assert result.exit_code == 0
     finally:
       Path(cred_path).unlink()
+
+
+class TestIngestionLabelsCliOptions:
+  """Test --ingestion-labels / --no-ingestion-labels and LOGSTORY_INGESTION_LABELS."""
+
+  @pytest.mark.parametrize(
+      ("subcommand_args", "usecase_name"),
+      [
+          (["replay", "all", "--local-file-output", "--no-get"], "NETWORK_ANALYSIS"),
+          (
+              [
+                  "replay",
+                  "usecase",
+                  "NETWORK_ANALYSIS",
+                  "--local-file-output",
+                  "--no-get",
+              ],
+              "NETWORK_ANALYSIS",
+          ),
+          (
+              [
+                  "replay",
+                  "logtype",
+                  "NETWORK_ANALYSIS",
+                  "BRO_JSON",
+                  "--local-file-output",
+              ],
+              "NETWORK_ANALYSIS",
+          ),
+      ],
+  )
+  def test_replay_commands_default_enables_ingestion_labels(
+      self, subcommand_args, usecase_name, monkeypatch
+  ):
+    """Test all replay commands enable ingestion labels by default."""
+    monkeypatch.delenv("LOGSTORY_INGESTION_LABELS", raising=False)
+    with patch("logstory.logstory.get_usecases", return_value=[usecase_name]):
+      with patch("logstory.logstory._get_logtypes", return_value=["BRO_JSON"]):
+        with patch(
+            "logstory.logstory.imported_main.usecase_replay_logtype", return_value=None
+        ) as mock_replay:
+          result = runner.invoke(app, subcommand_args)
+          assert result.exit_code == 0
+          mock_replay.assert_called_once()
+          assert mock_replay.call_args.kwargs["include_ingestion_labels"] is True
+          assert 'metadata.ingestion_labels["log_replay"]="true"' in result.stdout
+          assert (
+              f'metadata.ingestion_labels["source_usecase"]="{usecase_name}"'
+              in result.stdout
+          )
+
+  @pytest.mark.parametrize(
+      "subcommand_args",
+      [
+          ["replay", "all", "--local-file-output", "--no-get", "--no-ingestion-labels"],
+          [
+              "replay",
+              "usecase",
+              "NETWORK_ANALYSIS",
+              "--local-file-output",
+              "--no-get",
+              "--no-ingestion-labels",
+          ],
+          [
+              "replay",
+              "logtype",
+              "NETWORK_ANALYSIS",
+              "BRO_JSON",
+              "--local-file-output",
+              "--no-ingestion-labels",
+          ],
+      ],
+  )
+  def test_replay_commands_no_ingestion_labels_flag(self, subcommand_args, monkeypatch):
+    """Test --no-ingestion-labels disables labels and updates UDM search output."""
+    monkeypatch.delenv("LOGSTORY_INGESTION_LABELS", raising=False)
+    with patch("logstory.logstory.get_usecases", return_value=["NETWORK_ANALYSIS"]):
+      with patch("logstory.logstory._get_logtypes", return_value=["BRO_JSON"]):
+        with patch(
+            "logstory.logstory.imported_main.usecase_replay_logtype", return_value=None
+        ) as mock_replay:
+          result = runner.invoke(app, subcommand_args)
+          assert result.exit_code == 0
+          mock_replay.assert_called_once()
+          assert mock_replay.call_args.kwargs["include_ingestion_labels"] is False
+          assert (
+              "UDM Search for the loaded logs (ingestion labels disabled):"
+              in result.stdout
+          )
+          assert "metadata.ingested_timestamp.seconds >=" in result.stdout
+          assert "metadata.ingestion_labels" not in result.stdout
+
+  @pytest.mark.parametrize(
+      "subcommand_args",
+      [
+          ["replay", "all", "--local-file-output", "--no-get"],
+          ["replay", "usecase", "NETWORK_ANALYSIS", "--local-file-output", "--no-get"],
+          ["replay", "logtype", "NETWORK_ANALYSIS", "BRO_JSON", "--local-file-output"],
+      ],
+  )
+  def test_replay_commands_env_var_disables_ingestion_labels(
+      self, subcommand_args, monkeypatch
+  ):
+    """Test LOGSTORY_INGESTION_LABELS=false disables labels across all replay commands."""
+    monkeypatch.setenv("LOGSTORY_INGESTION_LABELS", "false")
+    with patch("logstory.logstory.get_usecases", return_value=["NETWORK_ANALYSIS"]):
+      with patch("logstory.logstory._get_logtypes", return_value=["BRO_JSON"]):
+        with patch(
+            "logstory.logstory.imported_main.usecase_replay_logtype", return_value=None
+        ) as mock_replay:
+          result = runner.invoke(app, subcommand_args)
+          assert result.exit_code == 0
+          assert mock_replay.call_args.kwargs["include_ingestion_labels"] is False
+          assert "metadata.ingestion_labels" not in result.stdout
+
+  @pytest.mark.parametrize(
+      "subcommand_args",
+      [
+          ["replay", "all", "--local-file-output", "--no-get"],
+          ["replay", "usecase", "NETWORK_ANALYSIS", "--local-file-output", "--no-get"],
+          ["replay", "logtype", "NETWORK_ANALYSIS", "BRO_JSON", "--local-file-output"],
+      ],
+  )
+  def test_replay_commands_env_file_disables_ingestion_labels(
+      self, subcommand_args, tmp_path
+  ):
+    """Test LOGSTORY_INGESTION_LABELS=false in --env-file works for all replay commands."""
+    env_file = tmp_path / "test.env"
+    env_file.write_text("LOGSTORY_INGESTION_LABELS=false\n", encoding="utf-8")
+
+    with patch.dict(os.environ, {}, clear=False):
+      os.environ.pop("LOGSTORY_INGESTION_LABELS", None)
+      with patch("logstory.logstory.get_usecases", return_value=["NETWORK_ANALYSIS"]):
+        with patch("logstory.logstory._get_logtypes", return_value=["BRO_JSON"]):
+          with patch(
+              "logstory.logstory.imported_main.usecase_replay_logtype",
+              return_value=None,
+          ) as mock_replay:
+            result = runner.invoke(app, [*subcommand_args, "--env-file", str(env_file)])
+            assert result.exit_code == 0
+            assert mock_replay.call_args.kwargs["include_ingestion_labels"] is False
+            assert "metadata.ingestion_labels" not in result.stdout
+
+  @patch("google.oauth2.service_account.Credentials.from_service_account_file")
+  def test_replay_logtype_env_file_with_credentials_disables_ingestion_labels(
+      self, mock_from_file, tmp_path
+  ):
+    """Test replay logtype honors --env-file LOGSTORY_INGESTION_LABELS=false without local output."""
+    mock_from_file.return_value = MagicMock()
+    cred_file = tmp_path / "creds.json"
+    cred_file.write_text("{}", encoding="utf-8")
+    env_file = tmp_path / "test.env"
+    env_file.write_text(
+        f"LOGSTORY_INGESTION_LABELS=false\nLOGSTORY_CUSTOMER_ID={uuid.uuid4()}\n"
+        f"LOGSTORY_CREDENTIALS_PATH={cred_file}\n",
+        encoding="utf-8",
+    )
+
+    with patch.dict(os.environ, {}, clear=False):
+      for key in (
+          "LOGSTORY_INGESTION_LABELS",
+          "LOGSTORY_CUSTOMER_ID",
+          "LOGSTORY_CREDENTIALS_PATH",
+          "LOGSTORY_API_TYPE",
+          "LOGSTORY_PROJECT_ID",
+          "LOGSTORY_IMPERSONATE_SERVICE_ACCOUNT",
+      ):
+        os.environ.pop(key, None)
+      with patch(
+          "logstory.logstory.imported_main.usecase_replay_logtype", return_value=None
+      ) as mock_replay:
+        result = runner.invoke(
+            app,
+            [
+                "replay",
+                "logtype",
+                "NETWORK_ANALYSIS",
+                "BRO_JSON",
+                "--env-file",
+                str(env_file),
+            ],
+        )
+        assert result.exit_code == 0
+        assert mock_replay.call_args.kwargs["include_ingestion_labels"] is False
+        assert "metadata.ingestion_labels" not in result.stdout
+
+  def test_cli_flag_overrides_env_var_both_directions(self, monkeypatch):
+    """Test --ingestion-labels and --no-ingestion-labels override LOGSTORY_INGESTION_LABELS."""
+    with patch("logstory.logstory.get_usecases", return_value=["NETWORK_ANALYSIS"]):
+      with patch("logstory.logstory._get_logtypes", return_value=["BRO_JSON"]):
+        with patch(
+            "logstory.logstory.imported_main.usecase_replay_logtype", return_value=None
+        ) as mock_replay:
+          monkeypatch.setenv("LOGSTORY_INGESTION_LABELS", "false")
+          res_enable = runner.invoke(
+              app,
+              [
+                  "replay",
+                  "usecase",
+                  "NETWORK_ANALYSIS",
+                  "--local-file-output",
+                  "--no-get",
+                  "--ingestion-labels",
+              ],
+          )
+          assert res_enable.exit_code == 0
+          assert mock_replay.call_args.kwargs["include_ingestion_labels"] is True
+          assert 'metadata.ingestion_labels["log_replay"]="true"' in res_enable.stdout
+
+          monkeypatch.setenv("LOGSTORY_INGESTION_LABELS", "true")
+          res_disable = runner.invoke(
+              app,
+              [
+                  "replay",
+                  "usecase",
+                  "NETWORK_ANALYSIS",
+                  "--local-file-output",
+                  "--no-get",
+                  "--no-ingestion-labels",
+              ],
+          )
+          assert res_disable.exit_code == 0
+          assert mock_replay.call_args.kwargs["include_ingestion_labels"] is False
+          assert "metadata.ingestion_labels" not in res_disable.stdout
+
+  @pytest.mark.parametrize("subcommand", ["all", "usecase", "logtype"])
+  def test_replay_help_lists_ingestion_labels_flags(self, subcommand):
+    """Test --help on all replay commands documents --ingestion-labels/--no-ingestion-labels."""
+    result = runner.invoke(
+        app, ["replay", subcommand, "--help"], env={"COLUMNS": "120"}
+    )
+    assert result.exit_code == 0
+    assert "--ingestion-labels" in result.stdout
+    assert "--no-ingestion-labels" in result.stdout
 
 
 class TestPackageInit:

@@ -100,6 +100,7 @@ logstory replay usecase TEST --env-file .env --region=ASIA
 | `LOGSTORY_USECASES_BUCKETS` | `gs://logstory-usecases-20241216` | Comma-separated source URIs |
 | `LOGSTORY_LOCAL_LOG_DIR` | `/tmp/var/log/logstory` | Base directory for local file output |
 | `LOGSTORY_AUTO_GET` | `false` | Auto-download missing usecases (true/1/yes/on) |
+| `LOGSTORY_INGESTION_LABELS` | `true` | Attach Logstory ingestion labels (`false`/`0`/`no`/`off` to disable; overridden by `--ingestion-labels`/`--no-ingestion-labels`). For REST API stealth (e.g., blind AI agent evaluations), also override `LOGSTORY_FORWARDER_NAME` / `--forwarder-name` (defaults to `Logstory-REST-Forwarder`). |
 
 ## Source Configuration
 

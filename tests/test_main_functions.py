@@ -573,6 +573,80 @@ class TestMainModuleBranches:
         )
         mock_backend.post_unstructured_logs.assert_called()
 
+  def test_usecase_replay_logtype_ingestion_labels_toggle(self):
+    """Test usecase_replay_logtype attaches labels by default and passes [] when disabled."""
+    mock_backend = MagicMock(spec=LegacyIngestionBackend)
+    sample_log = "2024-06-16 13:37:42 test message"
+
+    with patch.object(logstory_main, "ingestion_backend", mock_backend):
+      with patch("logstory.main._get_log_content", return_value=sample_log):
+        usecase_replay_logtype(
+            use_case="NETWORK_ANALYSIS",
+            log_type="AUDITD",
+            logstory_exe_time=datetime.datetime.now(UTC),
+            local_file_output=False,
+        )
+        default_labels = mock_backend.post_unstructured_logs.call_args.args[2]
+        assert len(default_labels) == 6
+        assert any(
+            lbl["key"] == "source_usecase" and lbl["value"] == "NETWORK_ANALYSIS"
+            for lbl in default_labels
+        )
+
+        mock_backend.reset_mock()
+        usecase_replay_logtype(
+            use_case="NETWORK_ANALYSIS",
+            log_type="AUDITD",
+            logstory_exe_time=datetime.datetime.now(UTC),
+            local_file_output=False,
+            include_ingestion_labels=False,
+        )
+        disabled_labels = mock_backend.post_unstructured_logs.call_args.args[2]
+        assert disabled_labels == []
+
+  @patch("logstory.main.usecase_replay_logtype")
+  def test_cloud_function_main_respects_env_ingestion_labels(
+      self, mock_replay, monkeypatch
+  ):
+    """Test Cloud Function main() passes include_ingestion_labels and updates log output."""
+    mock_replay.return_value = datetime.datetime(2026, 8, 13, 12, 0, 0, tzinfo=UTC)
+    mock_yaml_data = {
+        "TEST_USECASE": {
+            "enabled": 1,
+            "log_type": ["LINUX_SYSLOG"],
+        }
+    }
+
+    monkeypatch.setenv("LOGSTORY_INGESTION_LABELS", "false")
+    with patch("builtins.open", mock_open(read_data=yaml.dump(mock_yaml_data))):
+      with patch.object(logstory_main.LOGGER, "info") as mock_info:
+        cloud_function_main(request=None, enabled=True)
+        assert mock_replay.call_args.kwargs["include_ingestion_labels"] is False
+        logged_messages = [
+            call.args[0] % call.args[1:] if len(call.args) > 1 else str(call.args[0])
+            for call in mock_info.call_args_list
+        ]
+        assert any(
+            "UDM Search for the loaded logs (ingestion labels disabled):" in msg
+            for msg in logged_messages
+        )
+        assert not any("metadata.ingestion_labels" in msg for msg in logged_messages)
+
+    mock_replay.reset_mock()
+    monkeypatch.delenv("LOGSTORY_INGESTION_LABELS", raising=False)
+    with patch("builtins.open", mock_open(read_data=yaml.dump(mock_yaml_data))):
+      with patch.object(logstory_main.LOGGER, "info") as mock_info:
+        cloud_function_main(request=None, enabled=True)
+        assert mock_replay.call_args.kwargs["include_ingestion_labels"] is True
+        logged_messages = [
+            call.args[0] % call.args[1:] if len(call.args) > 1 else str(call.args[0])
+            for call in mock_info.call_args_list
+        ]
+        assert any(
+            'metadata.ingestion_labels["source_usecase"] = "TEST_USECASE"' in msg
+            for msg in logged_messages
+        )
+
   def test_usecase_replay_logtype_no_base_time_found(self):
     """Test usecase_replay_logtype handles logs with no valid base time."""
     sample_log = "unparseable lines without any timestamps"

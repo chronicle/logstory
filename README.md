@@ -378,6 +378,7 @@ This eliminates the need to run `logstory usecases get` separately before replay
 - `--open`: Open usecase markdown file in VS Code (requires `code` command)
 - `--local-file-output`: Write logs to local files instead of sending to API
 - `--get/--no-get`: Auto-download missing usecases (env: LOGSTORY_AUTO_GET)
+- `--ingestion-labels/--no-ingestion-labels`: Attach Logstory ingestion labels to replayed logs (default: enabled, env: `LOGSTORY_INGESTION_LABELS`). Use `--no-ingestion-labels` (for example, during blind AI agent evaluations) to omit labels such as `source_usecase` and `replayed_from`. With `--api-type=rest`, also set `--forwarder-name` / `LOGSTORY_FORWARDER_NAME` if you need to avoid the default `Logstory-REST-Forwarder` forwarder name.
 
 ### Local File Output
 
@@ -466,6 +467,7 @@ tree /tmp/var/log/logstory/
 - `LOGSTORY_CREDENTIALS_PATH`: Path to JSON credentials file
 - `LOGSTORY_REGION`: SecOps tenant region (default: US)
 - `LOGSTORY_LOCAL_LOG_DIR`: Base directory for local file output (default: /tmp/var/log/logstory)
+- `LOGSTORY_INGESTION_LABELS`: Attach Logstory ingestion labels to replayed logs (default: true; set to `false`, `0`, `no`, or `off` to disable)
 
 ### Command Migration Guide
 

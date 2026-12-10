@@ -132,6 +132,7 @@ logstory replay all --get \
 - `--entities`: Load Entities instead of Events
 - `--timestamp-delta TEXT`: Determines how datetimes in logfiles are updated. Expressed in any/all: days, hours, minutes (d, h, m) (Default=1d). Examples: [1d, 1d1h, 1h1m, 1d1m, 1d1h1m, 1m1h, ...]. Setting only `Nd` preserves the original HH:MM:SS but updates date. Nh/Nm subtracts an additional offset from that datetime, to facilitate running logstory more than 1x per day.
 - `--local-file-output`: Write logs to local files instead of sending to API
+- `--ingestion-labels/--no-ingestion-labels`: Attach Logstory ingestion labels to replayed logs (default: enabled, env: `LOGSTORY_INGESTION_LABELS`). Use `--no-ingestion-labels` to disable.
 - `--get/--no-get`: Download all available usecases from configured sources (env: `LOGSTORY_AUTO_GET`). Use `--no-get` to override environment variable.
 - `--usecases-bucket TEXT`: Usecase source URI (gs://bucket, git@repo, etc.) - overrides config list
 
@@ -166,6 +167,9 @@ logstory replay usecase OKTA --no-get \
 
 # Replay entities only
 logstory replay usecase NETWORK_ANALYSIS --entities
+
+# Replay without Logstory ingestion labels (e.g., for blind agent evaluations)
+logstory replay usecase NETWORK_ANALYSIS --no-ingestion-labels
 
 # Write to local files for testing
 logstory replay usecase AWS --local-file-output
@@ -214,6 +218,7 @@ These options are available across different command groups:
 - `--entities`: Work with entities instead of events
 - `--timestamp-delta TEXT`: Time offset for timestamp updates (default: 1d)
 - `--local-file-output`: Write to local files instead of API
+- `--ingestion-labels/--no-ingestion-labels`: Attach Logstory ingestion labels to replayed logs (default: enabled, env: `LOGSTORY_INGESTION_LABELS`). For REST API ingestion (`--api-type=rest`), also override `--forwarder-name` / `LOGSTORY_FORWARDER_NAME` if you want to avoid the default `Logstory-REST-Forwarder` forwarder name.
 
 ### Display Options
 - `--logtypes`: Show logtypes for usecases
@@ -231,6 +236,7 @@ All CLI options can be set via environment variables:
 | `--region` | `LOGSTORY_REGION` | SecOps tenant region |
 | `--usecases-bucket` | `LOGSTORY_USECASES_BUCKETS` | Comma-separated source URIs |
 | `--get` | `LOGSTORY_AUTO_GET` | Auto-download missing usecases (true/1/yes/on) |
+| `--ingestion-labels/--no-ingestion-labels` | `LOGSTORY_INGESTION_LABELS` | Attach Logstory ingestion labels (default: true; false/0/no/off to disable) |
 | N/A | `LOGSTORY_LOCAL_LOG_DIR` | Base directory for local file output |
 
 ## Configuration Priority
