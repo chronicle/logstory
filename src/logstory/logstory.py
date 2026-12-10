@@ -161,6 +161,11 @@ def get_auto_get_default():
   return auto_get_value in ("true", "1", "yes", "on")
 
 
+def get_ingestion_labels_default() -> bool:
+  """Get ingestion-labels setting from environment variable."""
+  return imported_main.get_ingestion_labels_default()
+
+
 def parse_usecase_source(source_uri: str) -> tuple[str, str]:
   """Parse a usecase source URI and return (source_type, identifier).
 
@@ -297,6 +302,16 @@ ImpersonateServiceAccountOption = typer.Option(
     help=(
         "Service account email to impersonate (REST API only). "
         "(env: LOGSTORY_IMPERSONATE_SERVICE_ACCOUNT)"
+    ),
+)
+
+IngestionLabelsOption = typer.Option(
+    None,
+    "--ingestion-labels/--no-ingestion-labels",
+    help=(
+        "Attach Logstory ingestion labels to replayed logs (default: enabled,"
+        " env: LOGSTORY_INGESTION_LABELS). Use --no-ingestion-labels to"
+        " disable."
     ),
 )
 
@@ -899,6 +914,7 @@ def replay_all_usecases(
     project_id: str | None = ProjectIdOption,
     forwarder_name: str | None = ForwarderNameOption,
     impersonate_service_account: str | None = ImpersonateServiceAccountOption,
+    ingestion_labels: bool | None = IngestionLabelsOption,
     get_if_missing: bool = typer.Option(
         None,
         "--get/--no-get",
@@ -958,8 +974,18 @@ def replay_all_usecases(
         impersonate_service_account,
     )
 
+  if ingestion_labels is None:
+    ingestion_labels = get_ingestion_labels_default()
+
   usecases = get_usecases()
-  _replay_usecases(usecases, "*", entities, timestamp_delta, local_file_output)
+  _replay_usecases(
+      usecases,
+      "*",
+      entities,
+      timestamp_delta,
+      local_file_output,
+      include_ingestion_labels=ingestion_labels,
+  )
 
 
 @replay_app.command("usecase")
@@ -984,6 +1010,7 @@ def replay_usecase(
     project_id: str | None = ProjectIdOption,
     forwarder_name: str | None = ForwarderNameOption,
     impersonate_service_account: str | None = ImpersonateServiceAccountOption,
+    ingestion_labels: bool | None = IngestionLabelsOption,
 ):
   """Replay a specific usecase."""
   # Load environment file first (needed for download logic)
@@ -1051,7 +1078,18 @@ def replay_usecase(
       return
     print(f"No logs found for usecase '{usecase}'")
     raise typer.Exit(1)
-  _replay_usecases(usecases, logtypes, entities, timestamp_delta, local_file_output)
+
+  if ingestion_labels is None:
+    ingestion_labels = get_ingestion_labels_default()
+
+  _replay_usecases(
+      usecases,
+      logtypes,
+      entities,
+      timestamp_delta,
+      local_file_output,
+      include_ingestion_labels=ingestion_labels,
+  )
 
 
 @replay_app.command("logtype")
@@ -1069,6 +1107,7 @@ def replay_usecase_logtype(
     project_id: str | None = ProjectIdOption,
     forwarder_name: str | None = ForwarderNameOption,
     impersonate_service_account: str | None = ImpersonateServiceAccountOption,
+    ingestion_labels: bool | None = IngestionLabelsOption,
 ):
   """Replay specific logtypes from a usecase."""
   # Skip credential validation if using local file output
@@ -1107,9 +1146,19 @@ def replay_usecase_logtype(
         impersonate_service_account,
     )
 
+  if ingestion_labels is None:
+    ingestion_labels = get_ingestion_labels_default()
+
   usecases = [usecase]
   logtype_list = [lt.strip() for lt in logtypes.split(",")]
-  _replay_usecases(usecases, logtype_list, entities, timestamp_delta, local_file_output)
+  _replay_usecases(
+      usecases,
+      logtype_list,
+      entities,
+      timestamp_delta,
+      local_file_output,
+      include_ingestion_labels=ingestion_labels,
+  )
 
 
 def _replay_usecases(
@@ -1118,6 +1167,7 @@ def _replay_usecases(
     entities: bool,
     timestamp_delta: str | None,
     local_file_output: bool = False,
+    include_ingestion_labels: bool = True,
 ):
   """Core replay logic shared by replay commands."""
   logstory_exe_time = _get_current_time()
@@ -1143,16 +1193,24 @@ def _replay_usecases(
           timestamp_delta=timestamp_delta,
           entities=entities,
           local_file_output=local_file_output,
+          include_ingestion_labels=include_ingestion_labels,
       )
       logs_loaded = True
 
     if logs_loaded:
-      typer.echo(f"""UDM Search for the loaded logs:
+      if include_ingestion_labels:
+        typer.echo(f"""UDM Search for the loaded logs:
     metadata.ingested_timestamp.seconds >= {int(logstory_exe_time.timestamp())}
     metadata.ingestion_labels["log_replay"]="true"
     metadata.ingestion_labels["replayed_from"]="logstory"
     metadata.ingestion_labels["source_usecase"]="{use_case}"
     """)
+      else:
+        typer.echo(
+            "UDM Search for the loaded logs (ingestion labels disabled):\n   "
+            " metadata.ingested_timestamp.seconds >="
+            f" {int(logstory_exe_time.timestamp())}\n"
+        )
 
 
 def entry_point():

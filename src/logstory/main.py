@@ -349,6 +349,29 @@ def _get_log_content(
     return f.read()
 
 
+def get_ingestion_labels_default() -> bool:
+  """Return whether ingestion labels should be attached by default.
+
+  Reads ``LOGSTORY_INGESTION_LABELS`` from the environment. Defaults to ``True``
+  when unset, empty, or unrecognized (logging a warning on unrecognized values).
+
+  Returns:
+    True if ingestion labels should be attached, False otherwise.
+  """
+  val = os.getenv("LOGSTORY_INGESTION_LABELS", "").strip().lower()
+  if val == "":
+    return True
+  if val in ("false", "0", "no", "off"):
+    return False
+  if val in ("true", "1", "yes", "on"):
+    return True
+  LOGGER.warning(
+      "Unrecognized LOGSTORY_INGESTION_LABELS value '%s'; defaulting to enabled.",
+      val,
+  )
+  return True
+
+
 def _get_ingestion_labels(
     use_case: str,
     logstory_exe_time: datetime.datetime,
@@ -658,6 +681,7 @@ def usecase_replay_logtype(
     ts_map_path: str | None = "./",
     entities: bool | None = False,
     local_file_output: bool = False,
+    include_ingestion_labels: bool = True,
 ) -> datetime.datetime | None:
   """Replays log data for a specific use case and log type.
 
@@ -671,6 +695,7 @@ def usecase_replay_logtype(
     ts_map_path: disk location of the yaml files
     entities: bool for Entities (True) vs Events (False)
     local_file_output: bool to write to local files instead of API
+    include_ingestion_labels: bool to attach ingestion labels to replayed logs
 
   Returns:
     old_base_time: so that subsequent logtypes/usecases can all use the same value
@@ -696,9 +721,12 @@ def usecase_replay_logtype(
     # Get optional log_dir from YAML config, defaults to None for backwards compatibility
     log_type_log_dir = timestamp_map[log_type].get("log_dir")
     log_content = _get_log_content(use_case, log_type, entities)
-    ingestion_labels = _get_ingestion_labels(
-        use_case, logstory_exe_time, api_for_log_type
-    )
+    if include_ingestion_labels:
+      ingestion_labels = _get_ingestion_labels(
+          use_case, logstory_exe_time, api_for_log_type
+      )
+    else:
+      ingestion_labels = []
     # base time stamp (BTS) determines the anchor point; others are relative
     btspattern, btsgroup, btsformat = [
         (
@@ -837,6 +865,7 @@ def main(request=None, enabled=False):  # pylint: disable=unused-argument
   """
   logstory_exe_time = _get_current_time()
   entities = os.getenv("ENTITIES")
+  include_ingestion_labels = get_ingestion_labels_default()
   if entities:
     filename = "usecases_entities_logtype_map.yaml"
   else:
@@ -859,17 +888,27 @@ def main(request=None, enabled=False):  # pylint: disable=unused-argument
               old_base_time,
               timestamp_delta="1d",
               entities=entities,  # bool
+              include_ingestion_labels=include_ingestion_labels,
           )
     LOGGER.info("use_case: %s completed.", use_case)
-    LOGGER.info(
-        "UDM Search for the loaded logs:\n"
-        "    metadata.ingested_timestamp.seconds >= %s\n"
-        "    metadata.log_type = %s\n"
-        '    metadata.ingestion_labels["replayed_from"] = "logstory"\n'
-        '    metadata.ingestion_labels["log_replay"] = "true"\n'
-        '    metadata.ingestion_labels["source_usecase"] = "%s"',
-        int(logstory_exe_time.timestamp()),
-        log_type,
-        use_case,
-    )
+    if include_ingestion_labels:
+      LOGGER.info(
+          "UDM Search for the loaded logs:\n"
+          "    metadata.ingested_timestamp.seconds >= %s\n"
+          "    metadata.log_type = %s\n"
+          '    metadata.ingestion_labels["replayed_from"] = "logstory"\n'
+          '    metadata.ingestion_labels["log_replay"] = "true"\n'
+          '    metadata.ingestion_labels["source_usecase"] = "%s"',
+          int(logstory_exe_time.timestamp()),
+          log_type,
+          use_case,
+      )
+    else:
+      LOGGER.info(
+          "UDM Search for the loaded logs (ingestion labels disabled):\n"
+          "    metadata.ingested_timestamp.seconds >= %s\n"
+          "    metadata.log_type = %s",
+          int(logstory_exe_time.timestamp()),
+          log_type,
+      )
   return "Success Events!"

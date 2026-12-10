@@ -87,6 +87,35 @@ class TestLegacyIngestionBackend:
     assert payload["entries"] == [{"logText": "sample log message"}]
     assert payload["labels"] == [{"key": "env", "value": "test"}]
 
+  def test_post_unstructured_logs_without_labels_omits_labels_key(self):
+    """Test legacy unstructured logs omit labels key when labels is empty."""
+    mock_auth = MagicMock(spec=LegacyAuthHandler)
+    mock_session = MagicMock()
+    mock_session.post.return_value = MagicMock(status_code=200)
+    mock_auth.get_http_client.return_value = mock_session
+
+    backend = LegacyIngestionBackend(mock_auth, "cust-123")
+    backend.post_unstructured_logs(
+        "LINUX_SYSLOG", [{"logText": "sample log message"}], labels=[]
+    )
+
+    payload = json.loads(mock_session.post.call_args.kwargs["data"])
+    assert "labels" not in payload
+
+  def test_post_udm_events_without_labels_omits_labels_key(self):
+    """Test legacy UDM events omit labels key when labels is empty."""
+    mock_auth = MagicMock(spec=LegacyAuthHandler)
+    mock_session = MagicMock()
+    mock_session.post.return_value = MagicMock(status_code=200)
+    mock_auth.get_http_client.return_value = mock_session
+
+    backend = LegacyIngestionBackend(mock_auth, "cust-123")
+    events = [{"metadata": {"event_type": "PROCESS_LAUNCH"}}]
+    backend.post_udm_events(events, labels=[])
+
+    payload = json.loads(mock_session.post.call_args.kwargs["data"])
+    assert "labels" not in payload
+
   def test_post_udm_events(self):
     """Test posting UDM events with legacy API."""
     mock_auth = MagicMock(spec=LegacyAuthHandler)
@@ -368,6 +397,45 @@ class TestCreateIngestionBackend:
     post_call = mock_session.post.call_args_list[-1]
     logs = post_call.kwargs["json"]["inline_source"]["logs"]
     assert logs[0]["labels"] == {"env": {"value": "staging"}}
+
+  def test_rest_post_unstructured_without_labels_omits_labels_key(self):
+    """Test REST post_unstructured_logs omits labels key when labels is empty."""
+    mock_auth = MagicMock(spec=RestAuthHandler)
+    mock_session = MagicMock()
+    mock_session.get.return_value = MagicMock(
+        status_code=200,
+        json=lambda: {
+            "forwarders": [{
+                "displayName": "Logstory-REST-Forwarder",
+                "name": "projects/p/locations/us/instances/c/forwarders/fwd1",
+            }]
+        },
+    )
+    mock_session.post.return_value = MagicMock(status_code=200)
+    mock_auth.get_http_client.return_value = mock_session
+
+    backend = RestIngestionBackend(mock_auth, "c1", "p1")
+    backend.post_unstructured_logs("SYSLOG", [{"logText": "test line"}], labels=[])
+
+    post_call = mock_session.post.call_args_list[-1]
+    logs = post_call.kwargs["json"]["inline_source"]["logs"]
+    assert "labels" not in logs[0]
+
+  def test_rest_post_udm_events_without_labels_omits_ingestion_labels(self):
+    """Test REST post_udm_events does not add ingestion_labels when labels is empty."""
+    mock_auth = MagicMock(spec=RestAuthHandler)
+    mock_session = MagicMock()
+    mock_session.post.return_value = MagicMock(status_code=200)
+    mock_auth.get_http_client.return_value = mock_session
+
+    backend = RestIngestionBackend(mock_auth, "c1", "p1")
+    entry = {"metadata": {"event_type": "PROCESS_LAUNCH"}}
+    backend.post_udm_events([entry], labels=[])
+
+    post_call = mock_session.post.call_args
+    event_out = post_call.kwargs["json"]["inline_source"]["events"][0]["udm"]
+    assert event_out["metadata"]["event_type"] == "PROCESS_LAUNCH"
+    assert "ingestion_labels" not in event_out["metadata"]
 
   def test_rest_post_udm_events_with_existing_metadata(self):
     """Test REST post_udm_events when metadata, timestamp, id, and labels already exist."""
